@@ -1,0 +1,316 @@
+# LetsDefend SOC127 - SQL Injection Detection Walkthrough
+
+## 📋 Informações do Evento
+
+| Campo | Valor |
+|-------|-------|
+| **Event ID** | 235 |
+| **Data do Evento** | 07 de Março, 2024, 12:51 PM |
+| **Regra** | SOC127 - Injeção SQL Detectada |
+| **Severidade** | Alta |
+| **Status** | Verdadeiro Positivo |
+| **Tempo de Investigação** | 5 Minutos |
+| **Pontuação** | 100% |
+
+---
+
+## 🎯 Sobre Este Walkthrough
+
+Este documento é um **guia passo a passo** para investigar o alerta **SOC127 - SQL Injection Detection** na plataforma LetsDefend.
+
+### Para quem é este guia?
+
+- ✅ Iniciantes em SOC (Security Operations Center)
+- ✅ Alunos da LetsDefend que estão travados neste desafio
+- ✅ Qualquer pessoa que queira aprender a investigar SQL Injection
+
+### O que você vai aprender:
+
+- Como ler e interpretar um alerta de segurança
+- Como decodificar URLs maliciosas
+- Como analisar payloads de SQL Injection
+- Como identificar ferramentas de ataque (sqlmap)
+- Como tomar a decisão correta no LetsDefend
+- Como documentar uma investigação
+
+---
+
+## 🔍 Passo a Passo da Investigação
+
+---
+
+### Passo 1: Acessando o Alerta
+
+1. Faça login no LetsDefend
+2. Vá para a aba **Alerts** (menu lateral esquerdo)
+3. Localize o evento com **ID 235** (SOC127 - SQL Injection Detected)
+4. Clique no alerta para expandir os detalhes
+
+**O que você deve ver:**
+Event ID: 235
+Time: Mar, 07, 2024, 12:51 PM
+Rule: SOC127 - SQL Injection Detected
+Level: Security Analyst
+Source Address: 118.194.247.28
+Destination Address: 172.16.20.12
+Destination Hostname: WebServer1000
+Device Action: Allowed
+Status Code: 200 865
+
+text
+
+### 🔍 Análise Inicial
+
+| Campo | Valor | Significado |
+|-------|-------|-------------|
+| IP de Origem | 118.194.247.28 | Externo - não pertence à empresa |
+| IP de Destino | 172.16.20.12 | Interno - servidor web |
+| Device Action | Allowed | O firewall PERMITIU o tráfego |
+| Status Code | 200 865 | Sucesso - servidor respondeu com 865 bytes |
+
+> ⚠️ **Ponto de atenção:** Se o firewall permitiu e o servidor respondeu com sucesso, isso indica que o ataque pode ter funcionado.
+
+---
+
+### Passo 2: Copiando o Payload
+
+1. No detalhe do alerta, localize o campo **Request URL**
+2. Selecione e copie TODO o conteúdo após o `GET`
+
+**Payload original (codificado):**
+/douj=3034%20AND%201%3D1%20UNION%20ALL%20SELECT%201%2CNULL%2C%27%3Cscript%3Ealert%28%22XSS%22%29%3C%2Fscript%3E%27%2Ctable_name%20FROM%20information_schema.tables%20WHERE%202%3E1--%2F%2A%2A%2F%3B%20EXEC%20xp_cmdshell%28%27cat%20..%2F..%2F..%2Fetc%2Fpasswd%27%29%23
+
+text
+
+---
+
+### Passo 3: Decodificando a URL
+
+O payload está codificado para trafegar na web. Precisamos decodificar para entender o ataque.
+
+#### Usando CyberChef (recomendado):
+
+1. Acesse: https://gchq.github.io/CyberChef/
+2. Na barra de busca de operações, digite **"URL Decode"**
+3. Arraste a operação **URL Decode** para a área de Recipes
+4. Cole o payload copiado na caixa **Input** (lado direito)
+5. O resultado decodificado aparece automaticamente
+
+#### Resultado esperado:
+
+```sql
+/douj=3034 AND 1=1 UNION ALL SELECT 1,NULL,'<script>alert("XSS")</script>',table_name FROM information_schema.tables WHERE 2>1-- /* */; EXEC xp_cmdshell('cat ../../../etc/passwd')#
+💡 Dica: Se preferir, você também pode usar o Decoder do Burp Suite ou qualquer outra ferramenta de decodificação URL.
+
+Passo 4: Analisando o Payload Decodificado
+Agora vamos quebrar o payload em partes e entender o que o atacante está tentando fazer.
+
+Parte 1: Confirmando a vulnerabilidade
+sql
+AND 1=1
+1=1 é sempre verdadeiro
+
+O atacante testa se a aplicação aceita código SQL malicioso
+
+Parte 2: Extraindo dados do banco
+sql
+UNION ALL SELECT 1, NULL, 'texto', table_name FROM information_schema.tables
+UNION combina o resultado da query original com dados extras
+
+information_schema.tables contém os nomes de TODAS as tabelas do banco
+
+O atacante quer listar todas as tabelas do sistema
+
+Parte 3: Tentativa de XSS (Cross-Site Scripting)
+html
+<script>alert("XSS")</script>
+Se o servidor devolver este código sem filtrar, o navegador da vítima o executará
+
+O alert("XSS") é apenas um teste (prova de conceito)
+
+Parte 4: Execução remota de comandos (RCE)
+sql
+EXEC xp_cmdshell('cat ../../../etc/passwd')
+xp_cmdshell é um recurso do Microsoft SQL Server
+
+cat ../../../etc/passwd é um comando do Linux
+
+Contradição detectada: O atacante misturou Windows e Linux
+
+Isso indica uso de ferramenta automatizada (payloads genéricos)
+
+🎯 Técnicas de Ataque Identificadas
+Técnica	Payload	Objetivo
+Injeção SQL	AND 1=1	Confirmar vulnerabilidade
+Consulta UNION	UNION ALL SELECT	Extrair dados de outras tabelas
+XSS	<script>alert("XSS")</script>	Executar JavaScript no navegador
+Information Schema	FROM information_schema.tables	Enumerar tabelas do banco
+RCE (Remote Code Execution)	EXEC xp_cmdshell('cat...')	Executar comandos no servidor
+Passo 5: Analisando a Resposta do Servidor
+text
+HTTP/1.1 200 865
+Elemento	Significado
+200	OK - requisição bem-sucedida
+865	865 bytes retornados ao atacante
+🔴 Conclusão: O servidor respondeu com sucesso e devolveu dados. O ataque provavelmente funcionou.
+
+
+
+🟢 Conclusão: IP malicioso confirmado. Não é um teste de penetração autorizado.
+
+Passo 7: Verificando Logs Adicionais
+Agora vamos procurar mais atividades deste mesmo IP.
+
+No LetsDefend:
+Vá para a aba Logs → Proxy
+
+Filtre pelo IP de origem: 118.194.247.28
+
+Aplique um filtro de tempo de 30 minutos antes e depois do alerta
+
+Log encontrado:
+text
+118.194.247.28 - - [07/Mar/2024:12:53:09 +0000] 
+"GET /index.php?id=1%29%20AND%202574%3DCAST%28%28CHR%28113%29...
+HTTP/1.1" 200 865 "-" "sqlmap/1.7.2#stable (https://sqlmap.org)"
+🔍 Análise do User-Agent:
+Campo	Valor	Significado
+User-Agent	sqlmap/1.7.2#stable	Ferramenta automatizada
+Ferramenta	sqlmap	Framework de injeção SQL
+🟢 Conclusão: O atacante está usando sqlmap, uma ferramenta automatizada popular para detectar e explorar SQL Injection.
+
+Passo 8: Decodificando a Ofuscação (CHR)
+No log encontrado, vemos vários CHR():
+
+CHR(113) || CHR(107) || CHR(107) || CHR(118) || CHR(113)
+Decodificando (tabela ASCII):
+Código	ASCII	Caractere
+CHR(113)	113	q
+CHR(107)	107	k
+CHR(107)	107	k
+CHR(118)	118	v
+CHR(113)	113	q
+Resultado: qkkvq
+
+💡 O que significa? O sqlmap usa estes marcadores para identificar suas próprias requisições e evitar loops infinitos.
+
+Passo 9: Avaliação de Impacto
+Critério	Avaliação	Severidade
+Payload malicioso	✅ SIM	🔴 Alta
+Ataque bem-sucedido	✅ SIM (HTTP 200)	🔴 Alta
+IP malicioso confirmado	✅ SIM	🔴 Alta
+Ferramenta automatizada	✅ SIM (sqlmap)	🟡 Média
+Dados retornados	✅ SIM (865 bytes)	🔴 Alta
+Múltiplas tentativas	✅ SIM	🔴 Alta
+Veredito: 🔴 ATIVIDADE MALICIOSA CONFIRMADA - ATAQUE BEM-SUCEDIDO
+
+Passo 10: Respondendo o Playbook do LetsDefend
+Agora você precisa responder às perguntas do playbook na plataforma:
+
+Pergunta	Resposta CORRETA
+Precisa de escalonamento para Tier 2?	Sim
+O ataque foi bem-sucedido?	Sim
+Qual é a direção do tráfego?	Internet → Rede da Empresa
+É um teste planejado?	Não planejado
+Qual é o tipo de ataque?	Injeção SQL
+O tráfego é malicioso?	Sim
+⚠️ Erros Comuns (EVITE ESTES):
+Erro	Motivo
+❌ Marcar "Falso Positivo"	O payload contém SQL Injection EXPLÍCITO
+❌ Marcar "Não precisa escalar"	O ataque teve SUCESSO (HTTP 200 + 865 bytes)
+❌ Marcar "Teste planejado"	Não há evidência de autorização; User-Agent é sqlmap
+❌ Marcar "Tráfego interno"	O IP de origem (118.194.247.28) é EXTERNO
+📊 Resumo da Investigação
+🎯 Informações do Caso
+Campo	Valor
+EventID	235
+Data	07 de Março, 2024, 12:51 PM
+Regra	SOC127 - Injeção SQL Detectada
+Severidade	Alta
+Tipo	Ataque Web
+Status	✅ Verdadeiro Positivo
+Pontuação	100%
+Tempo de Investigação	5 Minutos
+📊 Indicadores de Compromisso (IOCs)
+Tipo	Valor
+Endereço IP	118.194.247.28 (Atacante)
+Endereço IP	172.16.20.12 (WebServer1000)
+Hostname	WebServer1000
+URL Vulnerável	/index.php?id=
+User-Agent	sqlmap/1.7.2#stable
+Ferramenta	sqlmap
+Tipo de Ataque	Injeção SQL
+CWE	CWE-89
+Porta	80 (Destino)
+Status HTTP	200 (Sucesso)
+🛠️ Ações Realizadas
+✅ IP de origem documentado para bloqueio
+
+✅ IOCs registrados nos artefatos do caso
+
+✅ Caso escalado para Tier 2
+
+✅ Nota do analista registrada
+
+📝 Nota do Analista (Alert Note)
+CASO ENCERRADO COMO VERDADEIRO POSITIVO - INJEÇÃO SQL BEM-SUCEDIDA
+
+RESUMO DAS DESCOBERTAS:
+
+- Origem do Ataque: 118.194.247.28 (Internet - China/Hong Kong)
+- Alvo: WebServer1000 (172.16.20.12) - Servidor web interno
+- Ferramenta de Ataque: sqlmap/1.7.2#stable (automatizado)
+- Status HTTP: 200 OK (ataque bem-sucedido)
+- Tamanho da Resposta: 865 bytes (dados retornados)
+
+EVIDÊNCIAS:
+- Log do proxy confirma tráfego malicioso
+- Payload contém ofuscação CHR() e injeção booleana
+- User-Agent identifica sqlmap
+
+AVALIAÇÃO DE IMPACTO:
+- Vulnerabilidade confirmada no parâmetro /index.php?id=
+- Atacante extraiu dados do banco
+- Tentativa de xp_cmdshell indica potencial de RCE
+
+RECOMENDAÇÕES:
+- Bloquear IP 118.194.247.28
+- Realizar análise forense no WebServer1000
+- Implementar consultas parametrizadas
+- Configurar regras de WAF para injeção SQL
+
+❓ Perguntas Frequentes
+Por que o firewall permitiu (Allowed) se era um ataque?
+O firewall/WAF pode estar em modo detect-only ou as regras para SQL Injection podem não estar configuradas. Isso torna o achado mais grave porque o ataque passou despercebido pelo dispositivo de segurança.
+
+Como sei que o ataque foi bem-sucedido?
+Pelo código HTTP 200 OK e pelo tamanho da resposta 865 bytes (acima do normal). Se o servidor tivesse bloqueado, o status seria 403, 500, ou o tamanho da resposta seria menor.
+
+O que fazer se encontrar sqlmap nos logs?
+sqlmap é uma ferramenta maliciosa quando não autorizada. Isso confirma que o ataque é automatizado e o atacante tem conhecimento técnico. Escalone imediatamente.
+
+E se o comando xp_cmdshell tivesse funcionado?
+Seria um incidente crítico com comprometimento total do servidor. O atacante poderia instalar backdoors, minerar criptomoedas, ou acessar outros sistemas da rede.
+
+📚 Referências
+OWASP SQL Injection Prevention Cheat Sheet
+
+PortSwigger - SQL Injection
+
+sqlmap - Official Documentation
+
+MITRE ATT&CK - T1190
+
+👨‍💻 Autor
+Investigação realizada por: Yann
+Plataforma: LetsDefend SOC Simulator
+Data da Investigação: 07 de Março, 2024
+Tempo Total: 5 Minutos
+
+🙏 Agradecimentos
+LetsDefend por fornecer a plataforma de treinamento
+
+Comunidade de Segurança pelo compartilhamento de conhecimento
+
+Você por ler até aqui! 🚀
+
